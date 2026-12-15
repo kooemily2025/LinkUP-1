@@ -1,9 +1,9 @@
 // ===== LinkUp — script.js (메신저 기능) =====
-// 1단계: 화면(UI) 구현 / 2단계: Firebase 연결 확인 추가
-// 아래 데모 데이터는 화면 확인용 샘플이며, 새로고침하면 사라집니다.
-// 실제 로그인/친구/채팅 저장은 3단계 이후 하나씩 Firebase에 연결하면서 교체합니다.
+// 1단계: 화면(UI) / 2단계: Firebase 연결 확인 / 3단계: 구글 로그인·회원가입
+// 친구·채팅 목록의 데모 데이터는 화면 확인용 샘플이며, 새로고침하면 사라집니다.
+// 로그인은 실제로 동작하고, 친구/채팅 저장은 4단계 이후 하나씩 Firebase에 연결하면서 교체합니다.
 
-import { firebaseReady, checkConnection } from "./firebase.js";
+import { firebaseReady, checkConnection, loginWithGoogle, logout, watchAuth, saveUserProfile } from "./firebase.js";
 
 /* ---------- 유틸 ---------- */
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -35,12 +35,14 @@ const needFirebase = (what) => toast(`${what}은(는) 아직 구현 전이에요
 
 /* ---------- 데모 데이터 (화면 확인용) ---------- */
 const t0 = Date.now();
+// 미리보기용 내 정보. (id는 데모 메시지가 "내 메시지"를 구분하는 내부 키로도 쓰입니다.)
+const DEMO_ME = { id: "@AB123456", name: "나", status: "오늘도 좋은 하루!" };
 const state = {
   tab: "chats",
   activeChatId: null,
   search: "",
   pendingImage: null,
-  me: { id: "@AB123456", name: "나", status: "오늘도 좋은 하루!" },
+  me: { ...DEMO_ME },
   friends: [
     { id: "@KM204817", name: "김민준", status: "회의 중" },
     { id: "@SY773301", name: "이서연", status: "커피 한 잔 ☕" },
@@ -167,9 +169,10 @@ function renderMe() {
   const me = state.me;
   $("#meView").innerHTML = `
     <div class="me-card">
-      ${avatarHTML(me.name, me.id, "lg")}
+      ${avatarHTML(me.name, me.uid || me.id, "lg", me.photo || "")}
       <h3>${esc(me.name)}</h3>
-      <div class="me-id">${esc(me.id)}</div>
+      <div class="me-id">${esc(me.displayId || me.id)}</div>
+      ${me.email ? `<div class="me-status">${esc(me.email)}</div>` : ""}
       <div class="me-status">${esc(me.status || "상태 메시지를 입력해 보세요")}</div>
     </div>
     <div class="me-actions">
@@ -327,12 +330,7 @@ function closeMenu() {
 /* ---------- 이벤트 ---------- */
 function bindEvents() {
   // 로그인 (UI만)
-  $("#googleLoginBtn").addEventListener("click", () => {
-    if (firebaseReady) needFirebase("구글 로그인");  // 3단계에서 실제 로그인으로 교체
-    $("#loginScreen").hidden = true;
-    $("#app").hidden = false;
-    renderPanel();
-  });
+  $("#googleLoginBtn").addEventListener("click", handleLoginClick);
 
   // 왼쪽 메뉴
   $$(".rail-btn").forEach((b) => b.addEventListener("click", () => {
@@ -381,7 +379,7 @@ function bindEvents() {
   });
 
   // 내 정보
-  $("#meView").addEventListener("click", (e) => {
+  $("#meView").addEventListener("click", async (e) => {
     if (e.target.id === "editProfileBtn") {
       const name = prompt("이름", state.me.name);
       if (name === null) return;
@@ -391,8 +389,11 @@ function bindEvents() {
       renderPanel();
     }
     if (e.target.id === "logoutBtn") {
-      $("#app").hidden = true;
-      $("#loginScreen").hidden = false;
+      if (state.me.uid) {
+        try { await logout(); } catch (err) { console.error(err); toast("로그아웃에 실패했어요. 다시 시도해 주세요."); }
+      } else {
+        showLoggedOut(); // 미리보기 모드
+      }
     }
   });
 
@@ -473,6 +474,85 @@ function bindEvents() {
 
 bindEvents();
 showConnectionStatus();
+startAuth();
+
+/* ---------- 3단계: 로그인 / 로그아웃 / 상태 유지 ---------- */
+const LOGIN_ERRORS = {
+  "auth/popup-closed-by-user": "로그인이 취소됐어요.",
+  "auth/cancelled-popup-request": "로그인이 취소됐어요.",
+  "auth/popup-blocked": "팝업이 차단됐어요. 브라우저에서 팝업을 허용한 뒤 다시 시도해 주세요.",
+  "auth/unauthorized-domain": "승인되지 않은 도메인이에요. Firebase 콘솔 > Authentication > 설정 > 승인된 도메인에 현재 주소를 추가하세요.",
+  "auth/operation-not-allowed": "Google 로그인이 꺼져 있어요. Firebase 콘솔 > Authentication > 로그인 방법에서 켜 주세요.",
+  "auth/network-request-failed": "네트워크 오류예요. 인터넷 연결을 확인해 주세요."
+};
+
+async function handleLoginClick() {
+  // Firebase 설정 전에는 화면만 둘러볼 수 있는 미리보기 모드로 들어갑니다.
+  if (!firebaseReady) {
+    toast("Firebase 설정 전이라 미리보기 모드로 들어가요");
+    showApp();
+    return;
+  }
+  const btn = $("#googleLoginBtn");
+  btn.disabled = true;
+  btn.style.opacity = ".6";
+  try {
+    await loginWithGoogle(); // 성공하면 watchAuth 가 화면을 전환합니다.
+  } catch (err) {
+    console.error("[LinkUp] 로그인 실패:", err);
+    toast(LOGIN_ERRORS[err.code] || `로그인에 실패했어요 (${err.code || err.message})`);
+  } finally {
+    btn.disabled = false;
+    btn.style.opacity = "";
+  }
+}
+
+function startAuth() {
+  if (!firebaseReady) return;
+  // 저장된 로그인 상태를 확인하는 동안 로그인 화면이 깜빡이지 않도록 잠시 숨깁니다.
+  $("#loginScreen").hidden = true;
+  watchAuth(async (user) => {
+    if (!user) return showLoggedOut();
+    state.me = {
+      ...DEMO_ME,
+      uid: user.uid,
+      name: user.displayName || "사용자",
+      photo: user.photoURL || "",
+      email: user.email || "",
+      displayId: "ID는 4단계에서 발급돼요",
+      status: ""
+    };
+    showApp();
+    try {
+      const { isNew } = await saveUserProfile(user);
+      toast(isNew ? `${state.me.name}님, 가입을 환영해요!` : `${state.me.name}님, 다시 만나서 반가워요`);
+    } catch (err) {
+      console.error("[LinkUp] 프로필 저장 실패:", err);
+      toast(err.code === "permission-denied"
+        ? "로그인은 됐지만 프로필 저장이 막혔어요. Firestore 규칙을 확인하세요."
+        : `프로필 저장 실패 (${err.code || err.message})`);
+    }
+  });
+}
+
+function showApp() {
+  $("#loginScreen").hidden = true;
+  $("#app").hidden = false;
+  renderPanel();
+}
+
+function showLoggedOut() {
+  state.me = { ...DEMO_ME };
+  state.tab = "chats";
+  state.activeChatId = null;
+  state.search = "";
+  $("#searchInput").value = "";
+  $("#chat").hidden = true;
+  $("#placeholder").hidden = false;
+  $("#app").dataset.view = "list";
+  $("#app").hidden = true;
+  $("#loginScreen").hidden = false;
+}
 
 // 2단계: 로그인 화면 아래에 Firebase 연결 상태를 표시합니다.
 async function showConnectionStatus() {
