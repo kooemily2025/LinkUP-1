@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#ffffff" />
+  <title>LinkUp</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- 아이콘 모음 (화면에는 보이지 않음) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.6A8 8 0 1 1 21 12Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M2.5 19.5c.6-3.3 3.1-5 6.5-5s5.9 1.7 6.5 5M16 5a3.4 3.4 0 0 1 0 6.6M18 14.8c2 .5 3.2 2 3.5 4.7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 20c.8-4 4-6 8-6s7.200 2 8 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-4.500 16-3.500-6.500L4 12Z" fill="currentColor"/></symbol>
+      <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.500" y="4.500" width="17" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="10" r="1.600" fill="currentColor"/><path d="m4 17 5-4.500 4 3.500 3-2.500 4 3.500" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linejoin="round"/></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500" fill="none" stroke="currentColor" stroke-width="1.800"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"/></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.800" fill="currentColor"/><circle cx="12" cy="12" r="1.800" fill="currentColor"/><circle cx="19" cy="12" r="1.800" fill="currentColor"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-group" viewBox="0 0 24 24"><circle cx="8" cy="9" r="3" fill="none" stroke="currentColor" stroke-width="1.800"/><circle cx="16.500" cy="10" r="2.500" fill="none" stroke="currentColor" stroke-width="1.800"/><path d="M2.500 19c.5-3 2.800-4.500 5.500-4.500s5 1.500 5.500 4.500M14.500 15c2.500-.5 5.500.5 6 4" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- 로그인 화면 (UI만 구현, 실제 구글 로그인은 3단계에서 연결) -->
+  <div class="login" id="loginScreen">
+    <div class="login-card">
+      <div class="logo-mark" aria-hidden="true">L</div>
+      <h1>LinkUp</h1>
+      <p>친구와 바로 연결되는 메신저</p>
+      <button class="btn btn-google" id="googleLoginBtn" type="button">
+        <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.500c3.500 0 6.600 1.200 9.100 3.600l6.800-6.800C35.800 2.400 30.300 0 24 0 14.600 0 6.500 5.400 2.600 13.200l7.900 6.100C12.400 13.600 17.700 9.500 24 9.500z"/><path fill="#4285F4" d="M46.500 24.500c0-1.600-.1-3.100-.4-4.500H24v9h12.700c-.6 3-2.300 5.500-4.800 7.200l7.600 5.900c4.400-4.100 7-10.100 7-17.600z"/><path fill="#FBBC05" d="M10.500 28.700A14.500 14.500 0 0 1 9.500 24c0-1.600.3-3.200.9-4.700l-7.900-6.100A24 24 0 0 0 0 24c0 3.900.9 7.500 2.600 10.800l7.900-6.100z"/><path fill="#34A853" d="M24 48c6.500 0 11.900-2.100 15.900-5.800l-7.600-5.900c-2.100 1.400-4.900 2.300-8.300 2.300-6.300 0-11.600-4.100-13.500-9.800l-7.900 6.100C6.500 42.600 14.600 48 24 48z"/></svg>
+        Google로 계속하기
+      </button>
+      <small class="demo-note" id="demoNote">미리보기 모드 · 로그인 없이 화면만 확인할 수 있어요</small>
+    </div>
+  </div>
+
+  <!-- 메인 앱 -->
+  <div class="app" id="app" data-tab="chats" data-view="list" hidden>
+
+    <!-- 1열: 왼쪽 메뉴 (모바일에서는 하단 탭) -->
+    <nav class="rail" aria-label="주요 메뉴">
+      <div class="rail-logo" aria-hidden="true">L</div>
+      <button class="rail-btn is-active" data-tab="chats" type="button" aria-label="채팅">
+        <svg class="ico"><use href="#i-chat"/></svg><span>채팅</span><i class="dot" id="chatsDot" hidden></i>
+      </button>
+      <button class="rail-btn" data-tab="friends" type="button" aria-label="친구">
+        <svg class="ico"><use href="#i-users"/></svg><span>친구</span><i class="dot" id="friendsDot" hidden></i>
+      </button>
+      <button class="rail-btn" data-tab="me" type="button" aria-label="내 정보">
+        <svg class="ico"><use href="#i-user"/></svg><span>내 정보</span>
+      </button>
+    </nav>
+
+    <!-- 2열: 목록 -->
+    <section class="panel" aria-label="목록">
+      <header class="panel-head">
+        <h2 id="panelTitle">채팅</h2>
+        <div class="panel-actions">
+          <button class="icon-btn" id="newGroupBtn" type="button" aria-label="그룹 채팅 만들기"><svg class="ico"><use href="#i-group"/></svg></button>
+          <button class="icon-btn" id="addFriendBtn" type="button" aria-label="친구 추가"><svg class="ico"><use href="#i-plus"/></svg></button>
+        </div>
+      </header>
+
+      <div class="search" id="searchBox">
+        <svg class="ico"><use href="#i-search"/></svg>
+        <input id="searchInput" type="search" placeholder="검색" autocomplete="off" />
+      </div>
+
+      <div class="panel-body">
+        <ul class="list" id="chatList"></ul>
+        <div id="friendsView" hidden>
+          <div id="requestSection" hidden>
+            <h3 class="section-title">받은 요청 <span id="requestCount"></span></h3>
+            <ul class="list" id="requestList"></ul>
+          </div>
+          <h3 class="section-title">친구 <span id="friendCount"></span></h3>
+          <ul class="list" id="friendList"></ul>
+        </div>
+        <div id="meView" hidden></div>
+        <p class="empty" id="listEmpty" hidden></p>
+      </div>
+    </section>
+
+    <!-- 3열: 대화창 -->
+    <main class="conversation" aria-label="대화창">
+      <div class="placeholder" id="placeholder">
+        <div class="logo-mark" aria-hidden="true">L</div>
+        <h3>대화를 시작해 보세요</h3>
+        <p>왼쪽에서 채팅방이나 친구를 선택하세요.</p>
+      </div>
+
+      <div class="chat" id="chat" hidden>
+        <header class="chat-head">
+          <button class="icon-btn back-btn" id="backBtn" type="button" aria-label="목록으로"><svg class="ico"><use href="#i-back"/></svg></button>
+          <div id="chatAvatar"></div>
+          <div class="chat-title">
+            <strong id="chatName"></strong>
+            <span id="chatSub"></span>
+          </div>
+          <div class="menu-wrap">
+            <button class="icon-btn" id="chatMenuBtn" type="button" aria-label="채팅방 메뉴" aria-expanded="false"><svg class="ico"><use href="#i-more"/></svg></button>
+            <div class="menu" id="chatMenu" hidden>
+              <button type="button" id="leaveChatBtn" class="danger">채팅방 나가기</button>
+            </div>
+          </div>
+        </header>
+
+        <div class="messages" id="messages" aria-live="polite"></div>
+
+        <div class="image-preview" id="imagePreview" hidden>
+          <img id="imagePreviewImg" alt="전송할 이미지 미리보기" />
+          <button class="icon-btn" id="imageCancel" type="button" aria-label="이미지 취소"><svg class="ico"><use href="#i-close"/></svg></button>
+        </div>
+
+        <form class="composer" id="composer" autocomplete="off">
+          <input type="file" id="imageInput" accept="image/*" hidden />
+          <button class="icon-btn" id="imageBtn" type="button" aria-label="이미지 첨부"><svg class="ico"><use href="#i-image"/></svg></button>
+          <textarea id="messageInput" rows="1" placeholder="메시지를 입력하세요" aria-label="메시지 입력"></textarea>
+          <button class="send-btn" id="sendBtn" type="submit" aria-label="보내기" disabled><svg class="ico"><use href="#i-send"/></svg></button>
+        </form>
+      </div>
+    </main>
+  </div>
+
+  <!-- 친구 추가 모달 -->
+  <div class="modal" id="friendModal" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="friendModalTitle">
+      <header><h3 id="friendModalTitle">친구 추가</h3><button class="icon-btn" data-close type="button" aria-label="닫기"><svg class="ico"><use href="#i-close"/></svg></button></header>
+      <form id="friendForm">
+        <label for="friendIdInput">친구의 LinkUp ID</label>
+        <input id="friendIdInput" type="text" placeholder="@AB123456" maxlength="9" autocapitalize="characters" />
+        <p class="form-error" id="friendError" role="alert"></p>
+        <button class="btn btn-primary" type="submit">검색</button>
+      </form>
+      <div id="friendResult"></div>
+    </div>
+  </div>
+
+  <!-- 그룹 채팅 모달 -->
+  <div class="modal" id="groupModal" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="groupModalTitle">
+      <header><h3 id="groupModalTitle">그룹 채팅 만들기</h3><button class="icon-btn" data-close type="button" aria-label="닫기"><svg class="ico"><use href="#i-close"/></svg></button></header>
+      <form id="groupForm">
+        <label for="groupNameInput">채팅방 이름</label>
+        <input id="groupNameInput" type="text" placeholder="예: 주말 모임" maxlength="30" />
+        <label>참여할 친구</label>
+        <ul class="list pick-list" id="groupPickList"></ul>
+        <p class="form-error" id="groupError" role="alert"></p>
+        <button class="btn btn-primary" type="submit">만들기</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="script.js"></script>
+</body>
+</html>
