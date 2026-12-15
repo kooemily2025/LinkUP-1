@@ -1,9 +1,9 @@
 // ===== LinkUp — script.js (메신저 기능) =====
-// 1단계: 화면(UI)과 화면 동작만 구현합니다.
-// 아래 DEMO 데이터는 화면 확인용 샘플이며, 새로고침하면 사라집니다.
-// 실제 로그인/친구/채팅 저장은 2단계 이후 Firebase에 연결하면서 교체합니다.
+// 1단계: 화면(UI) 구현 / 2단계: Firebase 연결 확인 추가
+// 아래 데모 데이터는 화면 확인용 샘플이며, 새로고침하면 사라집니다.
+// 실제 로그인/친구/채팅 저장은 3단계 이후 하나씩 Firebase에 연결하면서 교체합니다.
 
-import { firebaseReady } from "./firebase.js";
+import { firebaseReady, checkConnection } from "./firebase.js";
 
 /* ---------- 유틸 ---------- */
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -31,7 +31,7 @@ function toast(msg) {
   clearTimeout(toast.t);
   toast.t = setTimeout(() => el.classList.remove("show"), 2400);
 }
-const needFirebase = (what) => toast(`${what}은(는) Firebase 연결 후 동작해요 (다음 단계에서 구현)`);
+const needFirebase = (what) => toast(`${what}은(는) 아직 구현 전이에요 (다음 단계에서 연결)`);
 
 /* ---------- 데모 데이터 (화면 확인용) ---------- */
 const t0 = Date.now();
@@ -328,12 +328,11 @@ function closeMenu() {
 function bindEvents() {
   // 로그인 (UI만)
   $("#googleLoginBtn").addEventListener("click", () => {
-    if (firebaseReady) needFirebase("구글 로그인");
+    if (firebaseReady) needFirebase("구글 로그인");  // 3단계에서 실제 로그인으로 교체
     $("#loginScreen").hidden = true;
     $("#app").hidden = false;
     renderPanel();
   });
-  $("#demoNote").hidden = firebaseReady;
 
   // 왼쪽 메뉴
   $$(".rail-btn").forEach((b) => b.addEventListener("click", () => {
@@ -473,3 +472,13 @@ function bindEvents() {
 }
 
 bindEvents();
+showConnectionStatus();
+
+// 2단계: 로그인 화면 아래에 Firebase 연결 상태를 표시합니다.
+async function showConnectionStatus() {
+  const note = $("#demoNote");
+  note.textContent = "Firebase 연결 확인 중…";
+  const result = await checkConnection();
+  note.textContent = result.ok ? result.message + " · 아직 화면 미리보기 모드예요" : result.message;
+  note.style.color = result.ok ? "#2b9348" : "#e5484d";
+}
