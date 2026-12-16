@@ -1,18 +1,24 @@
 // ===== LinkUp — script.js (메신저 기능) =====
-// 1단계: 화면(UI) / 2단계: Firebase 연결 확인 / 3단계: 구글 로그인·회원가입
-// 친구·채팅 목록의 데모 데이터는 화면 확인용 샘플이며, 새로고침하면 사라집니다.
-// 로그인은 실제로 동작하고, 친구/채팅 저장은 4단계 이후 하나씩 Firebase에 연결하면서 교체합니다.
+// 1단계 UI / 2단계 연결 확인 / 3단계 구글 로그인 / 4단계 고유 ID·프로필
+// 5단계 친구 시스템 / 6단계 1:1 채팅 (모두 Firebase 실제 데이터로 동작)
+// 아직 미구현: 그룹 채팅(7단계), 이미지 전송(8단계)
 
-import { firebaseReady, checkConnection, loginWithGoogle, logout, watchAuth, saveUserProfile } from "./firebase.js";
+import {
+  firebaseReady, checkConnection, loginWithGoogle, logout, watchAuth,
+  saveUserProfile, updateMyProfile, findUserByLinkupId, getUserProfile,
+  listenFriendships, listenIncomingRequests, listenOutgoingRequests,
+  sendFriendRequest, cancelFriendRequest, acceptFriendRequest, removeFriend,
+  listenChats, getOrCreateDirectChat, listenMessages, loadOlderMessages,
+  sendChatMessage, markChatRead, leaveChatRoom, pairIdOf, PAGE_SIZE
+} from "./firebase.js";
 
 /* ---------- 유틸 ---------- */
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const MIN = 60000, HOUR = 3600000, DAY = 86400000;
+const DAY = 86400000;
 const COLORS = ["#2f6bff", "#7a5cff", "#0fa3b1", "#e8590c", "#d6336c", "#2b9348", "#f08c00", "#495057"];
 const colorOf = (key) => COLORS[[...String(key)].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
-const uid = () => Math.random().toString(36).slice(2, 10);
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
 
 const fmtTime = (ts) => new Date(ts).toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" });
@@ -29,70 +35,75 @@ function toast(msg) {
   el.textContent = msg;
   el.classList.add("show");
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => el.classList.remove("show"), 2400);
+  toast.t = setTimeout(() => el.classList.remove("show"), 2800);
 }
-const needFirebase = (what) => toast(`${what}은(는) 아직 구현 전이에요 (다음 단계에서 연결)`);
+const errText = (err) =>
+  err && err.code === "permission-denied"
+    ? "권한이 없어요. Firestore 규칙이 최신인지 확인해 주세요."
+    : `오류가 발생했어요 (${(err && (err.code || err.message)) || "unknown"})`;
 
-/* ---------- 데모 데이터 (화면 확인용) ---------- */
-const t0 = Date.now();
-// 미리보기용 내 정보. (id는 데모 메시지가 "내 메시지"를 구분하는 내부 키로도 쓰입니다.)
-const DEMO_ME = { id: "@AB123456", name: "나", status: "오늘도 좋은 하루!" };
+/* ---------- 상태 ---------- */
 const state = {
   tab: "chats",
   activeChatId: null,
   search: "",
-  pendingImage: null,
-  me: { ...DEMO_ME },
-  friends: [
-    { id: "@KM204817", name: "김민준", status: "회의 중" },
-    { id: "@SY773301", name: "이서연", status: "커피 한 잔 ☕" },
-    { id: "@JH558120", name: "박지후", status: "" },
-    { id: "@HA390046", name: "최하은", status: "여행 가고 싶다" }
-  ],
-  requests: [{ id: "@DW615902", name: "정다운", status: "잘 부탁드려요" }],
-  chats: [
-    {
-      id: "c1", type: "direct", with: "@SY773301", unread: 2,
-      messages: [
-        { id: "m1", from: "@SY773301", text: "내일 점심 어때?", ts: t0 - DAY - 2 * HOUR },
-        { id: "m2", from: "@AB123456", text: "좋아! 12시 괜찮아?", ts: t0 - DAY - 2 * HOUR + 3 * MIN, read: true },
-        { id: "m3", from: "@SY773301", text: "응 괜찮아", ts: t0 - 50 * MIN },
-        { id: "m4", from: "@SY773301", text: "역 앞에서 만나자", ts: t0 - 49 * MIN }
-      ]
-    },
-    {
-      id: "c2", type: "group", name: "주말 모임", members: ["@AB123456", "@KM204817", "@JH558120", "@HA390046"], unread: 0,
-      messages: [
-        { id: "m5", from: "@KM204817", text: "토요일 7시 확정!", ts: t0 - 3 * HOUR },
-        { id: "m6", from: "@AB123456", text: "확인했어요", ts: t0 - 2 * HOUR, read: true },
-        { id: "m7", from: "@HA390046", text: "저도 갈게요", ts: t0 - HOUR }
-      ]
-    },
-    {
-      id: "c3", type: "direct", with: "@KM204817", unread: 0,
-      messages: [{ id: "m8", from: "@AB123456", text: "자료 보내드렸어요", ts: t0 - 3 * DAY, read: false }]
-    }
-  ]
+  me: null,          // { uid, id(=uid), name, photo, email, status, linkupId, displayId }
+  friends: [],       // [{ uid, name, status, photo, displayId }]
+  incoming: [],      // 받은 요청 [{ ...사람, reqId }]
+  outgoing: [],      // 보낸 요청 [{ ...사람, reqId }]
+  chats: [],         // 채팅방 목록
+  tempChat: null,    // 방금 만들어서 아직 목록에 안 들어온 채팅방
+  msgs: new Map(),   // 열려 있는 채팅방의 메시지 (id → 메시지)
+  msgsLoaded: false,
+  cursorDoc: null,   // 이전 메시지 불러오기 기준
+  cursorTs: null,
+  hasMore: false,
+  searchResult: null
+};
+const people = new Map(); // uid → 공개 프로필 캐시
+let session = null;       // { unsubs: [], msgUnsub }
+let pendingPhoto = null;
+
+const emptyState = () => {
+  state.tab = "chats"; state.activeChatId = null; state.search = "";
+  state.friends = []; state.incoming = []; state.outgoing = []; state.chats = [];
+  state.tempChat = null; state.msgs = new Map(); state.msgsLoaded = false;
+  state.cursorDoc = null; state.cursorTs = null; state.hasMore = false; state.searchResult = null;
+  people.clear();
 };
 
-/* ---------- 조회 도우미 ---------- */
-const userById = (id) => (id === state.me.id ? state.me : state.friends.find((f) => f.id === id) || { id, name: "알 수 없음", status: "" });
-const chatById = (id) => state.chats.find((c) => c.id === id);
-const chatName = (c) => (c.type === "group" ? c.name : userById(c.with).name);
-const lastMsg = (c) => c.messages[c.messages.length - 1];
-const lastPreview = (c) => {
-  const m = lastMsg(c);
-  if (!m) return "새 채팅방이에요";
-  return m.img ? "사진을 보냈어요" : m.text;
+/* ---------- 사람 / 채팅 조회 ---------- */
+function person(uid) {
+  if (state.me && uid === state.me.uid) return state.me;
+  return people.get(uid) || { uid, id: uid, name: "알 수 없음", status: "", photo: "", displayId: "" };
+}
+
+async function loadPeople(uids, force = false) {
+  const need = [...new Set(uids)].filter((u) => u && u !== (state.me && state.me.uid) && (force || !people.has(u)));
+  await Promise.all(need.map(async (u) => {
+    try {
+      const p = await getUserProfile(u);
+      if (p) people.set(u, { uid: u, id: u, name: p.displayName, status: p.status, photo: p.photoURL, linkupId: p.linkupId, displayId: p.linkupId ? "@" + p.linkupId : "" });
+    } catch (err) { console.error("[LinkUp] 프로필 불러오기 실패:", err); }
+  }));
+}
+
+const getChat = (id) => state.chats.find((c) => c.id === id) || (state.tempChat && state.tempChat.id === id ? state.tempChat : null);
+const chatName = (c) => (c.type === "group" ? c.name : person(c.otherUid).name);
+const isUnread = (c) => {
+  const me = state.me.uid;
+  return !!c.last && c.last.from !== me && c.lastAt > (c.readAt[me] || 0) && c.lastAt > (c.leftAt[me] || 0);
 };
 
 function avatarHTML(name, key, size = "", img = "") {
   const style = img ? `background-image:url('${esc(img)}')` : `background:${colorOf(key)}`;
   return `<div class="avatar ${size}" style="${style}" aria-hidden="true">${img ? "" : esc([...name][0] || "?")}</div>`;
 }
+const personAvatar = (u, size = "") => avatarHTML(u.name, u.uid || u.id, size, u.photo || "");
 
 /* ---------- 목록 렌더링 ---------- */
 function renderPanel() {
+  if (!state.me) return;
   const app = $("#app");
   app.dataset.tab = state.tab;
   $$(".rail-btn").forEach((b) => {
@@ -109,8 +120,8 @@ function renderPanel() {
   $("#friendsView").hidden = state.tab !== "friends";
   $("#meView").hidden = state.tab !== "me";
 
-  $("#friendsDot").hidden = state.requests.length === 0;
-  $("#chatsDot").hidden = !state.chats.some((c) => c.unread > 0);
+  $("#friendsDot").hidden = state.incoming.length === 0;
+  $("#chatsDot").hidden = !state.chats.some(isUnread);
 
   if (state.tab === "chats") renderChatList();
   if (state.tab === "friends") renderFriends();
@@ -124,18 +135,20 @@ function setEmpty(text) {
 }
 
 function renderChatList() {
+  const me = state.me.uid;
   const q = state.search.trim().toLowerCase();
   const rows = state.chats
+    .filter((c) => c.id === state.activeChatId || (c.last && c.lastAt > (c.leftAt[me] || 0)))
     .filter((c) => !q || chatName(c).toLowerCase().includes(q))
-    .sort((a, b) => (lastMsg(b)?.ts || 0) - (lastMsg(a)?.ts || 0));
+    .sort((a, b) => b.lastAt - a.lastAt);
   $("#chatList").innerHTML = rows.map((c) => {
     const name = chatName(c);
-    const m = lastMsg(c);
-    return `<li class="item ${c.id === state.activeChatId ? "is-active" : ""}" data-chat="${c.id}" tabindex="0" role="button">
-      ${avatarHTML(name, c.type === "group" ? c.id : c.with)}
+    const other = person(c.otherUid);
+    return `<li class="item ${c.id === state.activeChatId ? "is-active" : ""}" data-chat="${esc(c.id)}" tabindex="0" role="button">
+      ${c.type === "group" ? avatarHTML(name, c.id) : personAvatar(other)}
       <div class="item-main">
-        <div class="item-top"><span class="item-name">${esc(name)}${c.type === "group" ? ` <small style="color:var(--muted);font-weight:500">${c.members.length}</small>` : ""}</span><span class="item-time">${m ? fmtListTime(m.ts) : ""}</span></div>
-        <div class="item-bottom"><span class="item-sub">${esc(lastPreview(c))}</span>${c.unread ? `<span class="badge">${c.unread}</span>` : ""}</div>
+        <div class="item-top"><span class="item-name">${esc(name)}</span><span class="item-time">${c.last ? fmtListTime(c.lastAt || Date.now()) : ""}</span></div>
+        <div class="item-bottom"><span class="item-sub">${esc(c.last ? c.last.text : "새 채팅방이에요")}</span>${isUnread(c) ? `<span class="badge">새</span>` : ""}</div>
       </div></li>`;
   }).join("");
   setEmpty(rows.length ? "" : q ? "검색 결과가 없어요." : "아직 채팅방이 없어요.\n친구 탭에서 대화를 시작해 보세요.");
@@ -143,116 +156,283 @@ function renderChatList() {
 
 function renderFriends() {
   const q = state.search.trim().toLowerCase();
-  const match = (u) => !q || u.name.toLowerCase().includes(q) || u.id.toLowerCase().includes(q);
-  const reqs = state.requests.filter(match);
+  const match = (u) => !q || u.name.toLowerCase().includes(q) || (u.displayId || "").toLowerCase().includes(q);
+  const reqs = state.incoming.filter(match);
+  const sent = state.outgoing.filter(match);
   const fr = state.friends.filter(match);
 
   $("#requestSection").hidden = reqs.length === 0;
   $("#requestCount").textContent = reqs.length;
   $("#requestList").innerHTML = reqs.map((u) => `<li class="item">
-      ${avatarHTML(u.name, u.id)}
-      <div class="item-main"><div class="item-name">${esc(u.name)}</div><div class="item-sub">${esc(u.id)}</div></div>
+      ${personAvatar(u)}
+      <div class="item-main"><div class="item-name">${esc(u.name)}</div><div class="item-sub">${esc(u.displayId)}</div></div>
       <div class="item-actions">
-        <button class="btn btn-primary btn-sm" data-accept="${esc(u.id)}" type="button">수락</button>
-        <button class="btn btn-ghost btn-sm" data-decline="${esc(u.id)}" type="button">거절</button>
+        <button class="btn btn-primary btn-sm" data-accept="${esc(u.reqId)}" data-from="${esc(u.uid)}" type="button">수락</button>
+        <button class="btn btn-ghost btn-sm" data-decline="${esc(u.reqId)}" type="button">거절</button>
       </div></li>`).join("");
 
+  $("#sentSection").hidden = sent.length === 0;
+  $("#sentCount").textContent = sent.length;
+  $("#sentList").innerHTML = sent.map((u) => `<li class="item">
+      ${personAvatar(u)}
+      <div class="item-main"><div class="item-name">${esc(u.name)}</div><div class="item-sub">${esc(u.displayId)} · 응답 대기 중</div></div>
+      <div class="item-actions"><button class="btn btn-ghost btn-sm" data-cancel="${esc(u.reqId)}" type="button">취소</button></div></li>`).join("");
+
   $("#friendCount").textContent = fr.length;
-  $("#friendList").innerHTML = fr.map((u) => `<li class="item" data-friend="${esc(u.id)}" tabindex="0" role="button">
-      ${avatarHTML(u.name, u.id)}
-      <div class="item-main"><div class="item-name">${esc(u.name)}</div><div class="item-sub">${esc(u.status || u.id)}</div></div>
-      <div class="item-actions"><button class="btn btn-ghost btn-sm" data-remove="${esc(u.id)}" type="button">삭제</button></div></li>`).join("");
-  setEmpty(!reqs.length && !fr.length ? (q ? "검색 결과가 없어요." : "아직 친구가 없어요.\n+ 버튼으로 친구를 추가해 보세요.") : "");
+  $("#friendList").innerHTML = fr.map((u) => `<li class="item" data-friend="${esc(u.uid)}" tabindex="0" role="button">
+      ${personAvatar(u)}
+      <div class="item-main"><div class="item-name">${esc(u.name)}</div><div class="item-sub">${esc(u.status || u.displayId)}</div></div>
+      <div class="item-actions"><button class="btn btn-ghost btn-sm" data-remove="${esc(u.uid)}" type="button">삭제</button></div></li>`).join("");
+  setEmpty(!reqs.length && !sent.length && !fr.length ? (q ? "검색 결과가 없어요." : "아직 친구가 없어요.\n+ 버튼으로 친구를 추가해 보세요.") : "");
 }
 
 function renderMe() {
   const me = state.me;
   $("#meView").innerHTML = `
     <div class="me-card">
-      ${avatarHTML(me.name, me.uid || me.id, "lg", me.photo || "")}
+      ${personAvatar(me, "lg")}
       <h3>${esc(me.name)}</h3>
-      <div class="me-id">${esc(me.displayId || me.id)}</div>
+      <div class="me-id">${esc(me.displayId)}</div>
       ${me.email ? `<div class="me-status">${esc(me.email)}</div>` : ""}
       <div class="me-status">${esc(me.status || "상태 메시지를 입력해 보세요")}</div>
     </div>
     <div class="me-actions">
       <button class="btn btn-ghost" id="editProfileBtn" type="button">프로필 편집</button>
+      ${me.linkupId ? `<button class="btn btn-ghost" id="copyIdBtn" type="button">내 ID 복사</button>` : ""}
       <button class="btn btn-danger" id="logoutBtn" type="button">로그아웃</button>
     </div>`;
   setEmpty("");
 }
 
-/* ---------- 대화창 렌더링 ---------- */
+/* ---------- 친구 동작 (5단계) ---------- */
+function relationOf(uid) {
+  if (state.friends.some((f) => f.uid === uid)) return { type: "friend" };
+  const sent = state.outgoing.find((r) => r.uid === uid);
+  if (sent) return { type: "sent", reqId: sent.reqId };
+  const got = state.incoming.find((r) => r.uid === uid);
+  if (got) return { type: "received", reqId: got.reqId };
+  return { type: "none" };
+}
+
+function renderSearchResult() {
+  const box = $("#friendResult");
+  const u = state.searchResult;
+  if (!u) { box.innerHTML = ""; return; }
+  const rel = relationOf(u.uid);
+  const action = {
+    friend: `<button class="btn btn-ghost btn-sm" type="button" disabled>이미 친구</button>`,
+    sent: `<button class="btn btn-ghost btn-sm" data-cancel="${esc(rel.reqId || "")}" type="button">요청 취소</button>`,
+    received: `<button class="btn btn-primary btn-sm" data-accept="${esc(rel.reqId || "")}" data-from="${esc(u.uid)}" type="button">수락</button>`,
+    none: `<button class="btn btn-primary btn-sm" data-send="${esc(u.uid)}" type="button">친구 요청</button>`
+  }[rel.type];
+  box.innerHTML = `<ul class="list"><li class="item">
+      ${avatarHTML(u.displayName, u.uid, "", u.photoURL)}
+      <div class="item-main"><div class="item-name">${esc(u.displayName)}</div><div class="item-sub">@${esc(u.linkupId)}${u.status ? " · " + esc(u.status) : ""}</div></div>
+      <div class="item-actions">${action}</div></li></ul>`;
+}
+
+async function doAction(fn, okMsg) {
+  try {
+    await fn();
+    if (okMsg) toast(okMsg);
+  } catch (err) {
+    console.error("[LinkUp]", err);
+    toast(errText(err));
+  }
+}
+
+async function onListClick(e) {
+  const chat = e.target.closest("[data-chat]");
+  if (chat) return openChat(chat.dataset.chat);
+
+  const accept = e.target.closest("[data-accept]");
+  if (accept) return doAction(() => acceptFriendRequest(accept.dataset.accept, accept.dataset.from, state.me.uid), "친구가 되었어요");
+
+  const decline = e.target.closest("[data-decline]");
+  if (decline) return doAction(() => cancelFriendRequest(decline.dataset.decline), "요청을 거절했어요");
+
+  const cancel = e.target.closest("[data-cancel]");
+  if (cancel) return doAction(() => cancelFriendRequest(cancel.dataset.cancel), "요청을 취소했어요");
+
+  const send = e.target.closest("[data-send]");
+  if (send) return doAction(() => sendFriendRequest(state.me.uid, send.dataset.send), "친구 요청을 보냈어요");
+
+  const remove = e.target.closest("[data-remove]");
+  if (remove) {
+    const u = person(remove.dataset.remove);
+    if (confirm(`${u.name}님을 친구에서 삭제할까요?`)) await doAction(() => removeFriend(state.me.uid, u.uid), "친구를 삭제했어요");
+    return;
+  }
+
+  const friend = e.target.closest("[data-friend]");
+  if (friend) openDirectChat(friend.dataset.friend);
+}
+
+/* ---------- 대화창 (6단계) ---------- */
+async function openDirectChat(friendUid) {
+  const me = state.me.uid;
+  const id = "d_" + pairIdOf(me, friendUid);
+  if (!getChat(id)) {
+    try {
+      await getOrCreateDirectChat(me, friendUid);
+    } catch (err) {
+      console.error("[LinkUp] 채팅방 만들기 실패:", err);
+      return toast(errText(err));
+    }
+    if (!getChat(id)) {
+      state.tempChat = { id, type: "direct", members: [me, friendUid].sort(), otherUid: friendUid, name: "", last: null, lastAt: 0, readAt: {}, leftAt: {} };
+    }
+  }
+  state.tab = "chats";
+  openChat(id);
+}
+
 function openChat(id) {
-  const c = chatById(id);
-  if (!c) return;
+  const c = getChat(id);
+  if (!c || !session) return;
+  if (session.msgUnsub) session.msgUnsub();
   state.activeChatId = id;
-  c.unread = 0;
+  state.msgs = new Map();
+  state.msgsLoaded = false;
+  state.cursorDoc = null;
+  state.cursorTs = null;
+  state.hasMore = false;
+  readKey = "";
+
   $("#app").dataset.view = "chat";
   $("#placeholder").hidden = true;
   $("#chat").hidden = false;
-
-  const name = chatName(c);
-  $("#chatAvatar").innerHTML = avatarHTML(name, c.type === "group" ? c.id : c.with, "sm");
-  $("#chatName").textContent = name;
-  $("#chatSub").textContent = c.type === "group" ? `멤버 ${c.members.length}명` : userById(c.with).status || userById(c.with).id;
   closeMenu();
-  renderMessages();
+  renderChatHeader();
+  renderMessages("bottom");
   renderPanel();
+
+  let olderDone = false;
+  session.msgUnsub = listenMessages(id, PAGE_SIZE, ({ items, cursorDoc, cursorTs, size }) => {
+    if (state.activeChatId !== id) return;
+    items.forEach((m) => state.msgs.set(m.id, m));
+    // 더 오래된 쪽의 기준점만 갱신 (새 메시지가 와서 창이 밀려도 기준점은 유지)
+    if (cursorDoc && (state.cursorTs === null || cursorTs < state.cursorTs)) { state.cursorDoc = cursorDoc; state.cursorTs = cursorTs; }
+    state.hasMore = !olderDone && size >= PAGE_SIZE;
+    const first = !state.msgsLoaded;
+    state.msgsLoaded = true;
+    renderMessages(first ? "bottom" : "auto");
+    renderPanel();
+    maybeMarkRead();
+  }, (err) => { console.error("[LinkUp] 메시지 구독 실패:", err); toast(errText(err)); });
+
+  session.markOlderDone = () => { olderDone = true; state.hasMore = false; };
   if (window.matchMedia("(min-width: 861px)").matches) $("#messageInput").focus();
 }
 
-function renderMessages(keepScroll = false) {
-  const c = chatById(state.activeChatId);
+function renderChatHeader() {
+  const c = getChat(state.activeChatId);
   if (!c) return;
+  const name = chatName(c);
+  const other = person(c.otherUid);
+  $("#chatAvatar").innerHTML = c.type === "group" ? avatarHTML(name, c.id, "sm") : personAvatar(other, "sm");
+  $("#chatName").textContent = name;
+  $("#chatSub").textContent = c.type === "group" ? `멤버 ${c.members.length}명` : (other.status || other.displayId);
+}
+
+function renderMessages(mode = "auto") {
+  const c = getChat(state.activeChatId);
+  if (!c) return;
+  const me = state.me.uid;
   const box = $("#messages");
-  let html = `<button class="load-older" id="loadOlder" type="button">이전 메시지 불러오기</button>`;
+  const prevTop = box.scrollTop, prevH = box.scrollHeight;
+  const wasNear = prevH - prevTop - box.clientHeight < 80;
+
+  const leftAt = c.leftAt[me] || 0;
+  const list = [...state.msgs.values()].filter((m) => m.ts > leftAt).sort((a, b) => a.ts - b.ts || a.id.localeCompare(b.id));
+  const otherRead = c.type === "direct" ? (c.readAt[c.otherUid] || 0) : 0;
+  const canOlder = state.hasMore && (state.cursorTs === null || state.cursorTs > leftAt);
+
+  let html = canOlder ? `<button class="load-older" id="loadOlder" type="button">이전 메시지 불러오기</button>` : "";
+  if (state.msgsLoaded && !list.length) html += `<p class="empty">첫 메시지를 보내 대화를 시작해 보세요.</p>`;
+
   let prev = null;
-  c.messages.forEach((m, i) => {
+  list.forEach((m, i) => {
     if (!prev || !sameDay(prev.ts, m.ts)) html += `<div class="date-divider">${fmtDate(m.ts)}</div>`;
-    const mine = m.from === state.me.id;
-    const next = c.messages[i + 1];
+    const mine = m.from === me;
+    const next = list[i + 1];
     const first = !prev || prev.from !== m.from || !sameDay(prev.ts, m.ts);
     const showTime = !next || next.from !== m.from || fmtTime(next.ts) !== fmtTime(m.ts);
-    const u = userById(m.from);
-    const body = m.img ? `<div class="bubble img"><img src="${esc(m.img)}" alt="전송한 이미지" /></div>` : `<div class="bubble">${esc(m.text)}</div>`;
-    const readMark = mine ? `<span class="${m.read ? "read" : ""}">${m.read ? "읽음" : "1"}</span>` : "";
+    const u = person(m.from);
+    const isRead = otherRead >= m.ts;
+    const readMark = mine && c.type === "direct" ? `<span class="${isRead ? "read" : ""}">${isRead ? "읽음" : "1"}</span>` : "";
     const meta = `<div class="meta">${readMark}${showTime ? `<span>${fmtTime(m.ts)}</span>` : ""}</div>`;
-    const lead = mine ? "" : first ? avatarHTML(u.name, u.id, "sm") : `<div class="avatar-spacer"></div>`;
+    const lead = mine ? "" : first ? personAvatar(u, "sm") : `<div class="avatar-spacer"></div>`;
     const nameLine = !mine && first && c.type === "group" ? `<span class="msg-name">${esc(u.name)}</span>` : "";
-    html += `<div class="msg ${mine ? "mine" : "theirs"}">${lead}<div class="msg-col">${nameLine}<div class="bubble-row">${body}${meta}</div></div></div>`;
+    html += `<div class="msg ${mine ? "mine" : "theirs"}">${lead}<div class="msg-col">${nameLine}<div class="bubble-row"><div class="bubble">${esc(m.text)}</div>${meta}</div></div></div>`;
     prev = m;
   });
-  const before = box.scrollHeight - box.scrollTop;
+
   box.innerHTML = html;
-  box.scrollTop = keepScroll ? box.scrollHeight - before : box.scrollHeight;
+  if (mode === "bottom") box.scrollTop = box.scrollHeight;
+  else if (mode === "keep") box.scrollTop = box.scrollHeight - (prevH - prevTop);
+  else box.scrollTop = wasNear ? box.scrollHeight : prevTop;
 }
 
 function closeChatView() {
-  $("#app").dataset.view = "list";
+  if (session && session.msgUnsub) { session.msgUnsub(); session.msgUnsub = null; }
   state.activeChatId = null;
+  state.msgs = new Map();
+  $("#chat").hidden = true;
+  $("#placeholder").hidden = false;
+  $("#app").dataset.view = "list";
   renderPanel();
 }
 
-/* ---------- 메시지 보내기 ---------- */
-function sendMessage() {
-  const c = chatById(state.activeChatId);
-  if (!c) return;
+// 상대 메시지가 있는 채팅방을 보고 있으면 '읽음'으로 표시합니다.
+let readKey = "";
+function maybeMarkRead() {
+  const c = getChat(state.activeChatId);
+  if (!c || !c.last || document.visibilityState !== "visible") return;
+  const me = state.me.uid;
+  if (c.last.from === me || (c.readAt[me] || 0) >= c.lastAt) return;
+  const key = c.id + ":" + c.lastAt;
+  if (key === readKey) return;
+  readKey = key;
+  markChatRead(c.id, me).catch((err) => console.error("[LinkUp] 읽음 처리 실패:", err));
+}
+
+async function loadOlder() {
+  const c = getChat(state.activeChatId);
+  if (!c || !state.cursorDoc) return;
+  const btn = $("#loadOlder");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await loadOlderMessages(c.id, state.cursorDoc, PAGE_SIZE);
+    res.items.forEach((m) => state.msgs.set(m.id, m));
+    if (res.cursorDoc) { state.cursorDoc = res.cursorDoc; state.cursorTs = res.cursorTs; }
+    if (res.size < PAGE_SIZE) session.markOlderDone();
+    renderMessages("keep");
+  } catch (err) {
+    console.error("[LinkUp] 이전 메시지 실패:", err);
+    toast(errText(err));
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function sendMessage() {
+  const c = getChat(state.activeChatId);
   const input = $("#messageInput");
   const text = input.value.trim();
-  if (!text && !state.pendingImage) return;
-
-  if (state.pendingImage) {
-    c.messages.push({ id: uid(), from: state.me.id, img: state.pendingImage, ts: Date.now(), read: false });
-    clearImage();
-  }
-  if (text) c.messages.push({ id: uid(), from: state.me.id, text, ts: Date.now(), read: false });
-
+  if (!c || !text) return;
   input.value = "";
   autoGrow();
   updateSendState();
-  renderMessages();
-  renderPanel();
+  try {
+    await sendChatMessage(c.id, state.me.uid, text);
+    renderMessages("bottom");
+  } catch (err) {
+    console.error("[LinkUp] 전송 실패:", err);
+    input.value = text; // 실패하면 입력 내용을 되돌려 놓습니다.
+    autoGrow();
+    updateSendState();
+    toast(err.code === "permission-denied" ? "메시지를 보낼 수 없어요. 친구 관계를 확인해 주세요." : errText(err));
+  }
 }
 
 function autoGrow() {
@@ -261,37 +441,21 @@ function autoGrow() {
   el.style.height = Math.min(el.scrollHeight, 140) + "px";
 }
 function updateSendState() {
-  $("#sendBtn").disabled = !$("#messageInput").value.trim() && !state.pendingImage;
-}
-function clearImage() {
-  if (state.pendingImage) URL.revokeObjectURL(state.pendingImage);
-  state.pendingImage = null;
-  $("#imageInput").value = "";
-  $("#imagePreview").hidden = true;
-  updateSendState();
+  $("#sendBtn").disabled = !$("#messageInput").value.trim();
 }
 
-/* ---------- 채팅 만들기 / 나가기 ---------- */
-function openDirectChat(friendId) {
-  // 중복 채팅방 방지: 이미 있으면 그 방을 연다
-  let c = state.chats.find((x) => x.type === "direct" && x.with === friendId);
-  if (!c) {
-    c = { id: "c" + uid(), type: "direct", with: friendId, unread: 0, messages: [] };
-    state.chats.push(c);
-  }
-  state.tab = "chats";
-  openChat(c.id);
-}
-
-function leaveChat() {
-  const c = chatById(state.activeChatId);
+async function leaveChat() {
+  const c = getChat(state.activeChatId);
   if (!c) return;
-  if (!confirm(`'${chatName(c)}' 채팅방에서 나갈까요?`)) return;
-  state.chats = state.chats.filter((x) => x.id !== c.id);
-  $("#chat").hidden = true;
-  $("#placeholder").hidden = false;
-  closeChatView();
-  toast("채팅방에서 나갔어요");
+  if (!confirm(`'${chatName(c)}' 채팅방에서 나갈까요?\n이전 대화는 내 화면에서 사라져요.`)) return;
+  try {
+    await leaveChatRoom(c.id, state.me.uid);
+    closeChatView();
+    toast("채팅방에서 나갔어요");
+  } catch (err) {
+    console.error("[LinkUp] 나가기 실패:", err);
+    toast(errText(err));
+  }
 }
 
 /* ---------- 모달 ---------- */
@@ -303,22 +467,11 @@ function openModal(id) {
 }
 function closeModals() { $$(".modal").forEach((m) => (m.hidden = true)); }
 
-function openGroupModal() {
-  $("#groupNameInput").value = "";
-  $("#groupError").textContent = "";
-  $("#groupPickList").innerHTML = state.friends.length
-    ? state.friends.map((u) => `<li><label class="item">
-        <input type="checkbox" value="${esc(u.id)}" />
-        ${avatarHTML(u.name, u.id, "sm")}
-        <div class="item-main"><div class="item-name">${esc(u.name)}</div></div></label></li>`).join("")
-    : `<li class="empty">먼저 친구를 추가하세요.</li>`;
-  openModal("#groupModal");
-}
-
 function openFriendModal() {
   $("#friendIdInput").value = "";
   $("#friendError").textContent = "";
-  $("#friendResult").innerHTML = "";
+  state.searchResult = null;
+  renderSearchResult();
   openModal("#friendModal");
 }
 
@@ -327,78 +480,101 @@ function closeMenu() {
   $("#chatMenuBtn").setAttribute("aria-expanded", "false");
 }
 
+/* ---------- 프로필 편집 (4단계) ---------- */
+function renderProfilePhoto(img) {
+  const me = state.me;
+  $("#profilePhotoPreview").innerHTML = avatarHTML($("#profileNameInput").value || me.name, me.uid, "lg", img);
+}
+
+function openProfileModal() {
+  const me = state.me;
+  pendingPhoto = null;
+  $("#profileNameInput").value = me.name;
+  $("#profileStatusInput").value = me.status || "";
+  $("#profileIdText").textContent = me.displayId;
+  $("#profileError").textContent = "";
+  renderProfilePhoto(me.photo || "");
+  openModal("#profileModal");
+}
+
+// 선택한 사진을 정사각형 256px JPEG(용량 약 20~40KB)로 줄입니다.
+function resizeToDataURL(file, size) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = size;
+      const side = Math.min(img.width, img.height);
+      canvas.getContext("2d").drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL("image/jpeg", 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("이미지를 읽을 수 없어요")); };
+    img.src = url;
+  });
+}
+
+async function saveProfile(e) {
+  e.preventDefault();
+  const name = $("#profileNameInput").value.trim();
+  const status = $("#profileStatusInput").value.trim();
+  const err = $("#profileError");
+  if (!name) { err.textContent = "이름을 입력해 주세요."; return; }
+  err.textContent = "";
+  const btn = $("#profileSaveBtn");
+  btn.disabled = true;
+  try {
+    const fields = { displayName: name.slice(0, 20), status: status.slice(0, 60) };
+    if (pendingPhoto) fields.photoURL = pendingPhoto;
+    await updateMyProfile(state.me.uid, fields);
+    state.me.name = fields.displayName;
+    state.me.status = fields.status;
+    if (pendingPhoto) state.me.photo = pendingPhoto;
+    closeModals();
+    renderPanel();
+    toast("프로필을 저장했어요");
+  } catch (error) {
+    console.error("[LinkUp] 프로필 저장 실패:", error);
+    err.textContent = errText(error);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 /* ---------- 이벤트 ---------- */
 function bindEvents() {
-  // 로그인 (UI만)
   $("#googleLoginBtn").addEventListener("click", handleLoginClick);
 
-  // 왼쪽 메뉴
   $$(".rail-btn").forEach((b) => b.addEventListener("click", () => {
     state.tab = b.dataset.tab;
     state.search = "";
     $("#searchInput").value = "";
     renderPanel();
   }));
-
   $("#searchInput").addEventListener("input", (e) => { state.search = e.target.value; renderPanel(); });
-  $("#newGroupBtn").addEventListener("click", openGroupModal);
+  $("#newGroupBtn").addEventListener("click", () => toast("그룹 채팅은 7단계에서 구현돼요"));
   $("#addFriendBtn").addEventListener("click", openFriendModal);
 
-  // 채팅 목록 클릭
-  const activate = (e) => {
-    const chat = e.target.closest("[data-chat]");
-    if (chat) return openChat(chat.dataset.chat);
-    const accept = e.target.closest("[data-accept]");
-    if (accept) {
-      const u = state.requests.find((r) => r.id === accept.dataset.accept);
-      state.requests = state.requests.filter((r) => r !== u);
-      if (u && !state.friends.some((f) => f.id === u.id)) state.friends.push(u);
-      toast(`${u.name}님과 친구가 되었어요`);
-      return renderPanel();
-    }
-    const decline = e.target.closest("[data-decline]");
-    if (decline) {
-      state.requests = state.requests.filter((r) => r.id !== decline.dataset.decline);
-      return renderPanel();
-    }
-    const remove = e.target.closest("[data-remove]");
-    if (remove) {
-      const u = userById(remove.dataset.remove);
-      if (confirm(`${u.name}님을 친구에서 삭제할까요?`)) {
-        state.friends = state.friends.filter((f) => f.id !== u.id);
-        renderPanel();
-      }
-      return;
-    }
-    const friend = e.target.closest("[data-friend]");
-    if (friend) openDirectChat(friend.dataset.friend);
-  };
-  $(".panel").addEventListener("click", activate);
+  $(".panel").addEventListener("click", onListClick);
   $(".panel").addEventListener("keydown", (e) => {
-    if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-chat],[data-friend]")) { e.preventDefault(); activate(e); }
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-chat],[data-friend]")) { e.preventDefault(); onListClick(e); }
   });
 
   // 내 정보
   $("#meView").addEventListener("click", async (e) => {
-    if (e.target.id === "editProfileBtn") {
-      const name = prompt("이름", state.me.name);
-      if (name === null) return;
-      const status = prompt("상태 메시지", state.me.status);
-      if (name.trim()) state.me.name = name.trim().slice(0, 20);
-      if (status !== null) state.me.status = status.trim().slice(0, 60);
-      renderPanel();
+    if (e.target.id === "editProfileBtn") openProfileModal();
+    if (e.target.id === "copyIdBtn") {
+      try { await navigator.clipboard.writeText("@" + state.me.linkupId); toast("ID를 복사했어요"); }
+      catch { toast("복사하지 못했어요. ID를 길게 눌러 직접 복사해 주세요."); }
     }
     if (e.target.id === "logoutBtn") {
-      if (state.me.uid) {
-        try { await logout(); } catch (err) { console.error(err); toast("로그아웃에 실패했어요. 다시 시도해 주세요."); }
-      } else {
-        showLoggedOut(); // 미리보기 모드
-      }
+      try { await logout(); } catch (err) { console.error(err); toast("로그아웃에 실패했어요. 다시 시도해 주세요."); }
     }
   });
 
   // 대화창
-  $("#backBtn").addEventListener("click", () => { $("#chat").hidden = true; $("#placeholder").hidden = false; closeChatView(); });
+  $("#backBtn").addEventListener("click", closeChatView);
   $("#chatMenuBtn").addEventListener("click", (e) => {
     e.stopPropagation();
     const open = $("#chatMenu").hidden;
@@ -407,32 +583,18 @@ function bindEvents() {
   });
   document.addEventListener("click", closeMenu);
   $("#leaveChatBtn").addEventListener("click", leaveChat);
-  $("#messages").addEventListener("click", (e) => {
-    if (e.target.id === "loadOlder") needFirebase("이전 메시지 불러오기");
-  });
+  $("#messages").addEventListener("click", (e) => { if (e.target.id === "loadOlder") loadOlder(); });
+  document.addEventListener("visibilitychange", maybeMarkRead);
 
   // 입력창
   const input = $("#messageInput");
+  input.maxLength = 2000;
   input.addEventListener("input", () => { autoGrow(); updateSendState(); });
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMessage(); }
   });
   $("#composer").addEventListener("submit", (e) => { e.preventDefault(); sendMessage(); });
-
-  // 이미지 첨부 (미리보기만, 실제 업로드는 8단계)
-  $("#imageBtn").addEventListener("click", () => $("#imageInput").click());
-  $("#imageInput").addEventListener("change", (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (!file.type.startsWith("image/")) return toast("이미지 파일만 보낼 수 있어요");
-    if (file.size > 5 * 1024 * 1024) return toast("5MB 이하의 이미지만 보낼 수 있어요");
-    clearImage();
-    state.pendingImage = URL.createObjectURL(file);
-    $("#imagePreviewImg").src = state.pendingImage;
-    $("#imagePreview").hidden = false;
-    updateSendState();
-  });
-  $("#imageCancel").addEventListener("click", clearImage);
+  $("#imageBtn").addEventListener("click", () => toast("이미지 전송은 8단계에서 구현돼요"));
 
   // 모달
   $$(".modal").forEach((m) => m.addEventListener("click", (e) => {
@@ -440,43 +602,110 @@ function bindEvents() {
   }));
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeModals(); closeMenu(); } });
 
-  // 친구 검색 (ID 형식 확인 + 내 목록에서만 조회, 실제 검색은 5단계)
-  $("#friendForm").addEventListener("submit", (e) => {
+  // 친구 검색 + 요청 버튼
+  $("#friendResult").addEventListener("click", onListClick);
+  $("#friendForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     let id = $("#friendIdInput").value.trim().toUpperCase();
     if (id && !id.startsWith("@")) id = "@" + id;
     const err = $("#friendError");
-    const result = $("#friendResult");
-    result.innerHTML = "";
+    state.searchResult = null;
+    renderSearchResult();
     if (!/^@[A-Z]{2}\d{6}$/.test(id)) { err.textContent = "ID는 @AB123456 형식으로 입력해 주세요."; return; }
-    if (id === state.me.id) { err.textContent = "내 ID는 추가할 수 없어요."; return; }
-    if (state.friends.some((f) => f.id === id)) { err.textContent = "이미 친구예요."; return; }
-    if (state.requests.some((r) => r.id === id)) { err.textContent = "이미 받은 요청이 있어요. 친구 탭에서 수락해 주세요."; return; }
+    if (id === "@" + state.me.linkupId) { err.textContent = "내 ID는 추가할 수 없어요."; return; }
     err.textContent = "";
-    result.innerHTML = `<p class="empty" style="padding:16px">전체 사용자 검색은 Firebase 연결 후 가능해요.<br>(5단계: 친구 시스템에서 구현)</p>`;
+    const btn = $("#friendForm button[type=submit]");
+    btn.disabled = true;
+    try {
+      const u = await findUserByLinkupId(id);
+      if (!u) { err.textContent = "해당 ID의 사용자를 찾을 수 없어요."; return; }
+      state.searchResult = u;
+      renderSearchResult();
+    } catch (error) {
+      console.error("[LinkUp] 사용자 검색 실패:", error);
+      err.textContent = errText(error);
+    } finally {
+      btn.disabled = false;
+    }
   });
 
-  // 그룹 채팅 만들기
-  $("#groupForm").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const name = $("#groupNameInput").value.trim();
-    const picked = $$("#groupPickList input:checked").map((i) => i.value);
-    const err = $("#groupError");
-    if (!name) { err.textContent = "채팅방 이름을 입력해 주세요."; return; }
-    if (picked.length < 2) { err.textContent = "친구를 2명 이상 선택해 주세요."; return; }
-    const c = { id: "c" + uid(), type: "group", name, members: [state.me.id, ...picked], unread: 0, messages: [] };
-    state.chats.push(c);
-    closeModals();
-    state.tab = "chats";
-    openChat(c.id);
+  // 프로필 편집
+  $("#profilePhotoBtn").addEventListener("click", () => $("#profilePhotoInput").click());
+  $("#profilePhotoInput").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) return toast("이미지 파일만 선택할 수 있어요");
+    try {
+      pendingPhoto = await resizeToDataURL(file, 256);
+      renderProfilePhoto(pendingPhoto);
+    } catch (error) {
+      toast(error.message);
+    }
   });
+  $("#profileForm").addEventListener("submit", saveProfile);
 }
 
-bindEvents();
-showConnectionStatus();
-startAuth();
+/* ---------- 실시간 구독 시작/종료 ---------- */
+function onListenError(err) {
+  console.error("[LinkUp] 실시간 구독 오류:", err);
+  toast(errText(err));
+}
 
-/* ---------- 3단계: 로그인 / 로그아웃 / 상태 유지 ---------- */
+function startSession() {
+  stopSession();
+  const me = state.me.uid;
+  const unsubs = [];
+  session = { unsubs, msgUnsub: null, markOlderDone: () => {} };
+  let seqF = 0, seqIn = 0, seqOut = 0, seqC = 0;
+
+  unsubs.push(listenFriendships(me, async (list) => {
+    const seq = ++seqF;
+    await loadPeople(list.map((x) => x.uid), true);
+    if (seq !== seqF || !session) return;
+    state.friends = list.map((x) => person(x.uid)).sort((a, b) => a.name.localeCompare(b.name, "ko"));
+    renderPanel();
+    if (state.activeChatId) renderChatHeader();
+  }, onListenError));
+
+  unsubs.push(listenIncomingRequests(me, async (list) => {
+    const seq = ++seqIn;
+    await loadPeople(list.map((x) => x.from));
+    if (seq !== seqIn || !session) return;
+    state.incoming = list.map((r) => ({ ...person(r.from), reqId: r.id }));
+    renderPanel();
+    renderSearchResult();
+  }, onListenError));
+
+  unsubs.push(listenOutgoingRequests(me, async (list) => {
+    const seq = ++seqOut;
+    await loadPeople(list.map((x) => x.to));
+    if (seq !== seqOut || !session) return;
+    state.outgoing = list.map((r) => ({ ...person(r.to), reqId: r.id }));
+    renderPanel();
+    renderSearchResult();
+  }, onListenError));
+
+  unsubs.push(listenChats(me, async (list) => {
+    const seq = ++seqC;
+    const mapped = list.map((c) => ({ ...c, otherUid: c.type === "direct" ? c.members.find((u) => u !== me) : null }));
+    await loadPeople(mapped.map((c) => c.otherUid).filter(Boolean));
+    if (seq !== seqC || !session) return;
+    state.chats = mapped;
+    if (state.tempChat && mapped.some((c) => c.id === state.tempChat.id)) state.tempChat = null;
+    renderPanel();
+    if (state.activeChatId) { renderChatHeader(); renderMessages("auto"); maybeMarkRead(); }
+  }, onListenError));
+}
+
+function stopSession() {
+  if (!session) return;
+  session.unsubs.forEach((u) => { try { u(); } catch { /* 무시 */ } });
+  if (session.msgUnsub) { try { session.msgUnsub(); } catch { /* 무시 */ } }
+  session = null;
+}
+
+/* ---------- 로그인 / 로그아웃 / 상태 유지 ---------- */
 const LOGIN_ERRORS = {
   "auth/popup-closed-by-user": "로그인이 취소됐어요.",
   "auth/cancelled-popup-request": "로그인이 취소됐어요.",
@@ -487,12 +716,7 @@ const LOGIN_ERRORS = {
 };
 
 async function handleLoginClick() {
-  // Firebase 설정 전에는 화면만 둘러볼 수 있는 미리보기 모드로 들어갑니다.
-  if (!firebaseReady) {
-    toast("Firebase 설정 전이라 미리보기 모드로 들어가요");
-    showApp();
-    return;
-  }
+  if (!firebaseReady) { toast("firebase.js에 Firebase 설정값을 먼저 넣어 주세요"); return; }
   const btn = $("#googleLoginBtn");
   btn.disabled = true;
   btn.style.opacity = ".6";
@@ -512,25 +736,37 @@ function startAuth() {
   // 저장된 로그인 상태를 확인하는 동안 로그인 화면이 깜빡이지 않도록 잠시 숨깁니다.
   $("#loginScreen").hidden = true;
   watchAuth(async (user) => {
-    if (!user) return showLoggedOut();
+    if (!user) { stopSession(); return showLoggedOut(); }
+    if (state.me && state.me.uid === user.uid && session) return;
+
+    emptyState();
     state.me = {
-      ...DEMO_ME,
-      uid: user.uid,
+      uid: user.uid, id: user.uid,
       name: user.displayName || "사용자",
       photo: user.photoURL || "",
       email: user.email || "",
-      displayId: "ID는 4단계에서 발급돼요",
+      displayId: "ID 확인 중…",
+      linkupId: "",
       status: ""
     };
     showApp();
     try {
-      const { isNew } = await saveUserProfile(user);
+      // 회원가입(프로필 문서 생성) + 고유 ID 발급/불러오기
+      const { isNew, profile } = await saveUserProfile(user);
+      if (!state.me || state.me.uid !== user.uid) return;
+      state.me.name = profile.displayName;
+      state.me.photo = profile.photoURL;
+      state.me.status = profile.status;
+      state.me.linkupId = profile.linkupId;
+      state.me.displayId = "@" + profile.linkupId;
+      startSession(); // 친구·요청·채팅 실시간 구독 시작
+      renderPanel();
       toast(isNew ? `${state.me.name}님, 가입을 환영해요!` : `${state.me.name}님, 다시 만나서 반가워요`);
     } catch (err) {
-      console.error("[LinkUp] 프로필 저장 실패:", err);
-      toast(err.code === "permission-denied"
-        ? "로그인은 됐지만 프로필 저장이 막혔어요. Firestore 규칙을 확인하세요."
-        : `프로필 저장 실패 (${err.code || err.message})`);
+      console.error("[LinkUp] 프로필/ID 준비 실패:", err);
+      state.me.displayId = "ID를 불러오지 못했어요";
+      renderPanel();
+      toast(err.code === "permission-denied" ? "프로필 저장이 막혔어요. Firestore 규칙을 확인하세요." : `프로필 준비 실패 (${err.code || err.message})`);
     }
   });
 }
@@ -542,23 +778,26 @@ function showApp() {
 }
 
 function showLoggedOut() {
-  state.me = { ...DEMO_ME };
-  state.tab = "chats";
-  state.activeChatId = null;
-  state.search = "";
+  emptyState();
+  state.me = null;
   $("#searchInput").value = "";
   $("#chat").hidden = true;
   $("#placeholder").hidden = false;
   $("#app").dataset.view = "list";
   $("#app").hidden = true;
+  closeModals();
   $("#loginScreen").hidden = false;
 }
 
-// 2단계: 로그인 화면 아래에 Firebase 연결 상태를 표시합니다.
+// 로그인 화면 아래에 Firebase 연결 상태를 표시합니다.
 async function showConnectionStatus() {
   const note = $("#demoNote");
   note.textContent = "Firebase 연결 확인 중…";
   const result = await checkConnection();
-  note.textContent = result.ok ? result.message + " · 아직 화면 미리보기 모드예요" : result.message;
+  note.textContent = result.message;
   note.style.color = result.ok ? "#2b9348" : "#e5484d";
 }
+
+bindEvents();
+showConnectionStatus();
+startAuth();
