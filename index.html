@@ -81,6 +81,10 @@
             <h3 class="section-title">받은 요청 <span id="requestCount"></span></h3>
             <ul class="list" id="requestList"></ul>
           </div>
+          <div id="sentSection" hidden>
+            <h3 class="section-title">보낸 요청 <span id="sentCount"></span></h3>
+            <ul class="list" id="sentList"></ul>
+          </div>
           <h3 class="section-title">친구 <span id="friendCount"></span></h3>
           <ul class="list" id="friendList"></ul>
         </div>
@@ -155,6 +159,28 @@
         <ul class="list pick-list" id="groupPickList"></ul>
         <p class="form-error" id="groupError" role="alert"></p>
         <button class="btn btn-primary" type="submit">만들기</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 프로필 편집 모달 -->
+  <div class="modal" id="profileModal" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="profileModalTitle">
+      <header><h3 id="profileModalTitle">프로필 편집</h3><button class="icon-btn" data-close type="button" aria-label="닫기"><svg class="ico"><use href="#i-close"/></svg></button></header>
+      <form id="profileForm">
+        <div class="photo-edit">
+          <div id="profilePhotoPreview"></div>
+          <button class="btn btn-ghost btn-sm" id="profilePhotoBtn" type="button">사진 변경</button>
+          <input type="file" id="profilePhotoInput" accept="image/*" hidden />
+        </div>
+        <label for="profileNameInput">이름</label>
+        <input id="profileNameInput" type="text" maxlength="20" />
+        <label for="profileStatusInput">상태 메시지</label>
+        <input id="profileStatusInput" type="text" maxlength="60" placeholder="지금 어떤 상태인가요?" />
+        <label>내 LinkUp ID</label>
+        <div class="readonly-id" id="profileIdText"></div>
+        <p class="form-error" id="profileError" role="alert"></p>
+        <button class="btn btn-primary" id="profileSaveBtn" type="submit">저장</button>
       </form>
     </div>
   </div>
